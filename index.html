@@ -1,0 +1,285 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Kids Coloring Book</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/p5.js/1.4.2/p5.js"></script>
+    <style>
+        body {
+            margin: 0;
+            padding: 0;
+            display: flex;
+            flex-direction: column;
+            height: 100vh;
+            background-color: #f0f0f0;
+            font-family: sans-serif;
+            overflow: hidden;
+            touch-action: none; /* Prevents iPad gestures from interfering */
+        }
+
+        #ui-layer {
+            background: #fff;
+            padding: 10px;
+            display: flex;
+            gap: 10px;
+            align-items: center;
+            justify-content: center;
+            flex-wrap: wrap;
+            box-shadow: 0 2px 5px rgba(0,0,0,0.1);
+            z-index: 10;
+        }
+
+        .tool-btn {
+            padding: 10px 15px;
+            border: 2px solid #ddd;
+            border-radius: 8px;
+            background: white;
+            cursor: pointer;
+            font-weight: bold;
+        }
+
+        .tool-btn.active {
+            border-color: #007bff;
+            background: #e7f3ff;
+        }
+
+        .color-swatch {
+            width: 30px;
+            height: 30px;
+            border-radius: 50%;
+            border: 2px solid #fff;
+            box-shadow: 0 0 3px rgba(0,0,0,0.3);
+            cursor: pointer;
+        }
+
+        .color-swatch.selected {
+            border: 3px solid #333;
+        }
+
+        #canvas-container {
+            flex-grow: 1;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            overflow: hidden;
+            position: relative;
+        }
+
+        #menu-overlay {
+            position: absolute;
+            top: 0; left: 0; width: 100%; height: 100%;
+            background: rgba(255,255,255,0.95);
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            z-index: 20;
+        }
+
+        .sketch-grid {
+            display: grid;
+            grid-template-columns: repeat(2, 1fr);
+            gap: 20px;
+            margin-top: 20px;
+        }
+
+        .sketch-item {
+            width: 150px;
+            height: 150px;
+            border: 2px solid #ccc;
+            background: white;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            cursor: pointer;
+            border-radius: 10px;
+        }
+    </style>
+</head>
+<body>
+
+<div id="ui-layer">
+    <div id="colors" style="display:flex; gap:5px;"></div>
+    <div style="width: 2px; height: 30px; background: #ccc;"></div>
+    <button class="tool-btn active" id="btn-fill">Smart Fill</button>
+    <button class="tool-btn" id="btn-brush">Brush</button>
+    <button class="tool-btn" id="btn-eraser">Eraser</button>
+    <input type="range" id="brush-size" min="5" max="50" value="15">
+    <button class="tool-btn" onclick="undo()">Undo</button>
+    <button class="tool-btn" onclick="saveImage()" style="background:#28a745; color:white;">Save</button>
+    <button class="tool-btn" onclick="location.reload()">Menu</button>
+</div>
+
+<div id="canvas-container">
+    <div id="menu-overlay">
+        <h1>Pick a Sketch</h1>
+        <div class="sketch-grid">
+            <div class="sketch-item" onclick="startApp('cat')">🐱 Cat</div>
+            <div class="sketch-item" onclick="startApp('house')">🏠 House</div>
+            <div class="sketch-item" onclick="startApp('flower')">🌸 Flower</div>
+            <div class="sketch-item" onclick="startApp('empty')">⬜ Blank</div>
+        </div>
+    </div>
+</div>
+
+<script>
+    let currentTool = 'fill';
+    let currentColor = [255, 0, 0];
+    let undoStack = [];
+    const MAX_UNDO = 10;
+    let selectedSketch = null;
+    let pg; // Offscreen buffer for drawing
+
+    const colors = [
+        [255, 0, 0], [0, 255, 0], [0, 0, 255], 
+        [255, 255, 0], [255, 165, 0], [128, 0, 128], 
+        [0, 0, 0], [255, 255, 255]
+    ];
+
+    function setup() {
+        let cv = createCanvas(windowWidth, windowHeight - 60);
+        cv.parent('canvas-container');
+        pg = createGraphics(width, height);
+        pg.background(255);
+        
+        // Setup UI
+        const colorContainer = document.getElementById('colors');
+        colors.forEach((c, i) => {
+            let div = document.createElement('div');
+            div.className = 'color-swatch' + (i === 0 ? ' selected' : '');
+            div.style.background = `rgb(${c[0]},${c[1]},${c[2]})`;
+            div.onclick = () => {
+                document.querySelectorAll('.color-swatch').forEach(s => s.classList.remove('selected'));
+                div.classList.add('selected');
+                currentColor = c;
+            };
+            colorContainer.appendChild(div);
+        });
+
+        document.getElementById('btn-fill').onclick = () => setTool('fill');
+        document.getElementById('btn-brush').onclick = () => setTool('brush');
+        document.getElementById('btn-eraser').onclick = () => setTool('eraser');
+        
+        noLoop();
+    }
+
+    function setTool(t) {
+        currentTool = t;
+        document.querySelectorAll('.tool-btn').forEach(b => b.classList.remove('active'));
+        document.getElementById('btn-' + t).classList.add('active');
+    }
+
+    function startApp(type) {
+        document.getElementById('menu-overlay').style.display = 'none';
+        pg.background(255);
+        pg.stroke(0);
+        pg.strokeWeight(3);
+        pg.noFill();
+
+        if (type === 'cat') {
+            pg.ellipse(width/2, height/2, 200, 180); // Face
+            pg.triangle(width/2-80, height/2-70, width/2-110, height/2-150, width/2-30, height/2-90); // Ear
+            pg.triangle(width/2+80, height/2-70, width/2+110, height/2-150, width/2+30, height/2-90); // Ear
+            pg.circle(width/2-40, height/2-20, 20); // Eye
+            pg.circle(width/2+40, height/2-20, 20); // Eye
+        } else if (type === 'house') {
+            pg.rect(width/2-100, height/2, 200, 150);
+            pg.triangle(width/2-120, height/2, width/2, height/2-100, width/2+120, height/2);
+        } else if (type === 'flower') {
+            pg.circle(width/2, height/2, 50);
+            for(let i=0; i<8; i++) {
+                let x = cos(TWO_PI/8 * i) * 60;
+                let y = sin(TWO_PI/8 * i) * 60;
+                pg.circle(width/2 + x, height/2 + y, 50);
+            }
+        }
+        saveUndo();
+        redraw();
+    }
+
+    function draw() {
+        image(pg, 0, 0);
+    }
+
+    function touchStarted() {
+        saveUndo();
+        if (currentTool === 'fill') {
+            handleFill(mouseX, mouseY);
+        }
+        return false;
+    }
+
+    function touchMoved() {
+        if (currentTool === 'brush' || currentTool === 'eraser') {
+            pg.strokeWeight(document.getElementById('brush-size').value);
+            pg.stroke(currentTool === 'eraser' ? 255 : color(currentColor));
+            pg.line(pmouseX, pmouseY, mouseX, mouseY);
+            redraw();
+        }
+        return false;
+    }
+
+    function handleFill(x, y) {
+        pg.loadPixels();
+        const targetColor = pg.get(x, y);
+        const replaceColor = color(currentColor);
+        
+        // Don't fill if clicking on same color or black outlines
+        if (JSON.stringify(targetColor) === JSON.stringify(replaceColor.levels)) return;
+        if (targetColor[0] < 50 && targetColor[1] < 50 && targetColor[2] < 50) return;
+
+        floodFill(Math.floor(x), Math.floor(y), targetColor, replaceColor.levels);
+        pg.updatePixels();
+        redraw();
+    }
+
+    // Stack-based Flood Fill for efficiency
+    function floodFill(startX, startY, targetColor, fillColor) {
+        let stack = [[startX, startY]];
+        let d = pixelDensity();
+        
+        while (stack.length > 0) {
+            let [x, y] = stack.pop();
+            if (x < 0 || x >= width || y < 0 || y >= height) continue;
+
+            let pixLoc = 4 * (y * width * d + x * d);
+            let r = pg.pixels[pixLoc];
+            let g = pg.pixels[pixLoc + 1];
+            let b = pg.pixels[pixLoc + 2];
+
+            if (r === targetColor[0] && g === targetColor[1] && b === targetColor[2]) {
+                pg.pixels[pixLoc] = fillColor[0];
+                pg.pixels[pixLoc + 1] = fillColor[1];
+                pg.pixels[pixLoc + 2] = fillColor[2];
+                pg.pixels[pixLoc + 3] = 255;
+
+                stack.push([x + 1, y], [x - 1, y], [x, y + 1], [x, y - 1]);
+            }
+        }
+    }
+
+    function saveUndo() {
+        undoStack.push(pg.get());
+        if (undoStack.length > MAX_UNDO) undoStack.shift();
+    }
+
+    function undo() {
+        if (undoStack.length > 0) {
+            pg.image(undoStack.pop(), 0, 0);
+            redraw();
+        }
+    }
+
+    function saveImage() {
+        saveCanvas('my-coloring.png');
+    }
+
+    function windowResized() {
+        resizeCanvas(windowWidth, windowHeight - 60);
+        redraw();
+    }
+</script>
+
+</body>
+</html>
